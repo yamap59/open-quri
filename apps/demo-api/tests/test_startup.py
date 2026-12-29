@@ -81,6 +81,14 @@ class TestValidateSettings:
         monkeypatch.delenv("VECTOR_SEARCH_DEDUPLICATE_BLOCKS", raising=False)
         assert AgentSettings(_env_file=None).vector_search_deduplicate_blocks is False
 
+    def test_ベクトル検索の上限は既定では重複除去後に適用する(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("VECTOR_SEARCH_LIMIT_CHUNKS_BEFORE_DEDUPLICATION", raising=False)
+        assert (
+            AgentSettings(_env_file=None).vector_search_limit_chunks_before_deduplication is False
+        )
+
     def test_検索呼び出し間の重複省略は既定では無効(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("RETRIEVAL_DEDUPLICATE_ACROSS_CALLS", raising=False)
         assert AgentSettings(_env_file=None).retrieval_deduplicate_across_calls is False

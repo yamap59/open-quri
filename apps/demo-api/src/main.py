@@ -136,6 +136,9 @@ def create_app(
                 _index_conn,
                 embedder,
                 deduplicate_blocks=settings.vector_search_deduplicate_blocks,
+                limit_chunks_before_deduplication=(
+                    settings.vector_search_limit_chunks_before_deduplication
+                ),
             ),
             tool_name="vector_search",
             deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,

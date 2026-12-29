@@ -127,6 +127,53 @@ async def _post_chat(
 
 
 class TestGeminiChat:
+    async def test_上限の適用順を環境変数で切り替えて検索結果をモデルに渡す(
+        self, gemini_index_conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("RETRIEVAL_DEDUPLICATE_ACROSS_CALLS", "0")
+        results = []
+        for deduplicate, limit_first in (("0", "0"), ("1", "0"), ("1", "1")):
+            monkeypatch.setenv("VECTOR_SEARCH_DEDUPLICATE_BLOCKS", deduplicate)
+            monkeypatch.setenv("VECTOR_SEARCH_LIMIT_CHUNKS_BEFORE_DEDUPLICATION", limit_first)
+            api = FakeGeminiApi(
+                [
+                    _stream(
+                        _model_turn(
+                            {
+                                "functionCall": {
+                                    "name": "vector_search",
+                                    "args": {"query": "パーセプトロン"},
+                                }
+                            }
+                        )
+                    ),
+                    _stream(_model_turn({"text": "回答"})),
+                ]
+            )
+            events = await _post_chat(api, gemini_index_conn, tmp_path, "質問", trace=True)
+            assert events[-1] == {"type": "finish", "reason": "stop"}
+            responses = [
+                part["functionResponse"]
+                for content in api.generate_requests[1]["contents"]
+                for part in content["parts"]
+                if "functionResponse" in part
+            ]
+            assert [response["name"] for response in responses] == ["vector_search"]
+            trace = json.loads(
+                (tmp_path / "traces.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+            )
+            ids = [row["block_id"] for row in trace["tool_calls"][0]["results"]]
+            assert json.dumps(responses[0]["response"], ensure_ascii=False).count(
+                "[quri:source:"
+            ) == len(ids)
+            results.append(ids)
+
+        legacy, dedup_first, limit_first = results
+        assert len(legacy) == 5
+        assert limit_first == list(dict.fromkeys(legacy))
+        assert len(limit_first) < len(dedup_first)
+        assert len(dedup_first) == len(set(dedup_first))
+
     async def test_同じチャットの次の質問では再び本文をモデルに渡す(
         self, gemini_index_conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

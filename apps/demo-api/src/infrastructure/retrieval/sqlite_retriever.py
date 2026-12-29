@@ -188,11 +188,13 @@ class SqliteVectorRetriever:
         *,
         top_k: int = 5,
         deduplicate_blocks: bool = False,
+        limit_chunks_before_deduplication: bool = False,
     ):
         self._conn = conn
         self._embedder = embedder
         self._top_k = top_k
         self._deduplicate_blocks = deduplicate_blocks
+        self._limit_chunks_before_deduplication = limit_chunks_before_deduplication
 
     async def search(
         self,
@@ -246,7 +248,10 @@ class SqliteVectorRetriever:
         if self._deduplicate_blocks:
             results: list[RetrievedBlock] = []
             seen: set[str] = set()
-            for score, row in scored:
+            candidates = (
+                scored[: self._top_k] if self._limit_chunks_before_deduplication else scored
+            )
+            for score, row in candidates:
                 if len(results) >= self._top_k:
                     break
                 block_id = row["block_id"]

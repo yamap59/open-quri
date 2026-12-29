@@ -164,6 +164,40 @@ class TestSqliteVectorRetriever:
             assert [str(block.block_id) for block in legacy] == [block_ids[0], block_ids[0]]
             assert legacy[0].score > legacy[1].score > results[1].score
 
+            top_chunks = await SqliteVectorRetriever(
+                conn,
+                embedder,
+                top_k=2,
+                deduplicate_blocks=True,
+                limit_chunks_before_deduplication=True,
+            ).search("検索語")
+            assert [str(block.block_id) for block in top_chunks] == [block_ids[0]]
+            assert top_chunks[0].score == pytest.approx(1.0)
+
+            top_chunks_all = await SqliteVectorRetriever(
+                conn,
+                embedder,
+                top_k=5,
+                deduplicate_blocks=True,
+                limit_chunks_before_deduplication=True,
+            ).search("検索語")
+            assert [str(block.block_id) for block in top_chunks_all] == list(block_ids)
+            assert [block.score for block in top_chunks_all] == pytest.approx([1.0, 0.0])
+
+            no_dedup = await SqliteVectorRetriever(
+                conn, embedder, top_k=2, limit_chunks_before_deduplication=True
+            ).search("検索語")
+            assert no_dedup == legacy
+
+            empty_top_chunks = await SqliteVectorRetriever(
+                conn,
+                embedder,
+                top_k=0,
+                deduplicate_blocks=True,
+                limit_chunks_before_deduplication=True,
+            ).search("検索語")
+            assert empty_top_chunks == []
+
             limited = await SqliteVectorRetriever(
                 conn, embedder, top_k=5, deduplicate_blocks=True
             ).search("検索語")
