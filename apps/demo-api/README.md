@@ -39,6 +39,7 @@ MATERIALS_DIR=data/materials           # 既定値（教材ファイルの静的
 PUBLIC_BASE_URL=http://localhost:8001  # 既定値（教材ファイルの配信 URL に使う）
 CORS_ORIGINS=http://localhost:5173     # 既定値（learning-app の dev サーバ origin。複数はカンマ区切り）
 VECTOR_SEARCH_DEDUPLICATE_BLOCKS=0     # 既定値（1 でベクトル検索のブロック重複を除去）
+RETRIEVAL_DEDUPLICATE_ACROSS_CALLS=0  # 既定値（1 で回答中の検索呼び出し間の本文重複を省略）
 QURI_TRACE=1                           # 任意（回答までの流れを書き出す。後述「トレースを読む」）
 QURI_TRACE_FILE=data/traces.jsonl      # 既定値（トレースの書き出し先）
 
@@ -347,6 +348,10 @@ scripts/check_settings.py      # pnpm dev の事前チェック（サーバと�
 - vector: コサイン類似度の総当たり、チャンク一致をブロック全文に展開（Small-to-Big）
 - `VECTOR_SEARCH_DEDUPLICATE_BLOCKS=1` では、1 回の vector 検索内で同じブロックが
   複数ヒットした場合に最高スコアのものを残し、重複除去後に上位 `top_k` 件を返す。
-  異なるツール呼び出し間の重複は除去しない。`0`（既定）で従来の挙動に戻せる
+  `0`（既定）で従来の挙動に戻せる
+- `RETRIEVAL_DEDUPLICATE_ACROSS_CALLS=1` では、同じ回答中の `keyword_search` と
+  `vector_search` の検索結果を通じて既出ブロックの本文を省き、参照番号と再一致を示す
+  英語のメッセージを返す。別の質問ではリセットされ、再び全文を返す。
+  同じ検索呼び出し内の重複は対象外。`0`（既定）で従来の挙動に戻せる
 - visible は検索層でフィルタしない（出典表示の境界はエンジン側）
 - scope ヒット 0 件でも scope なしへのフォールバック検索はしない

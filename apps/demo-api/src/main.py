@@ -122,6 +122,7 @@ def create_app(
         keyword_factory = build_retrieval_tool_factory(
             SqliteKeywordRetriever(_index_conn),
             tool_name="keyword_search",
+            deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,
             description=(
                 "Search course materials by keyword using ILIKE matching.\n\n"
                 "Args:\n"
@@ -137,6 +138,7 @@ def create_app(
                 deduplicate_blocks=settings.vector_search_deduplicate_blocks,
             ),
             tool_name="vector_search",
+            deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,
             description=(
                 "Search course materials by semantic similarity.\n\nArgs:\n    query: Search query\n"
             ),
