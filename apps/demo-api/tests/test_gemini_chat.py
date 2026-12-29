@@ -22,7 +22,7 @@ from src.infrastructure.index_builder import build_index
 from src.infrastructure.index_db import connect_index
 from src.infrastructure.llm_provider import GeminiLlmProvider
 from src.main import create_app
-from tests.conftest import FakeEmbedder, parse_sse_events
+from tests.conftest import NN_TEXT, FakeEmbedder, parse_sse_events
 
 _MODEL_NAME = "gemini-test-model"
 _REQUEST_TOKEN = "550e8400-e29b-41d4-a716-446655440000"
@@ -125,6 +125,40 @@ async def _post_chat(
 
 
 class TestGeminiChat:
+    async def test_環境変数でベクトル検索の重複を切り替えてモデルに渡す(
+        self, gemini_index_conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        counts = []
+        for enabled in ("0", "1"):
+            monkeypatch.setenv("VECTOR_SEARCH_DEDUPLICATE_BLOCKS", enabled)
+            api = FakeGeminiApi(
+                [
+                    _stream(
+                        _model_turn(
+                            {
+                                "functionCall": {
+                                    "name": "vector_search",
+                                    "args": {"query": "パーセプトロン"},
+                                }
+                            }
+                        )
+                    ),
+                    _stream(_model_turn({"text": "回答"})),
+                ]
+            )
+            await _post_chat(api, gemini_index_conn, tmp_path, "質問")
+            responses = [
+                part["functionResponse"]
+                for content in api.generate_requests[1]["contents"]
+                for part in content["parts"]
+                if "functionResponse" in part
+            ]
+            assert [response["name"] for response in responses] == ["vector_search"]
+            counts.append(json.dumps(responses[0]["response"], ensure_ascii=False).count(NN_TEXT))
+
+        assert counts[0] > 1
+        assert counts[1] == 1
+
     @pytest.mark.parametrize("trace", [False, True], ids=["トレース無効", "トレース有効"])
     async def test_質問をGeminiで埋め込んで教材を検索し回答が返る(
         self, gemini_index_conn: sqlite3.Connection, tmp_path: Path, trace: bool

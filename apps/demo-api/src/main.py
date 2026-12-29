@@ -131,7 +131,11 @@ def create_app(
             ),
         )
         vector_factory = build_retrieval_tool_factory(
-            SqliteVectorRetriever(_index_conn, embedder),
+            SqliteVectorRetriever(
+                _index_conn,
+                embedder,
+                deduplicate_blocks=settings.vector_search_deduplicate_blocks,
+            ),
             tool_name="vector_search",
             description=(
                 "Search course materials by semantic similarity.\n\nArgs:\n    query: Search query\n"

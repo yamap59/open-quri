@@ -181,10 +181,18 @@ class SqliteVectorRetriever:
     （matsuolab/quri の S3VectorsMaterialSearchTool 互換、Small-to-Big 込み）
     """
 
-    def __init__(self, conn: sqlite3.Connection, embedder: Embedder, *, top_k: int = 5):
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        embedder: Embedder,
+        *,
+        top_k: int = 5,
+        deduplicate_blocks: bool = False,
+    ):
         self._conn = conn
         self._embedder = embedder
         self._top_k = top_k
+        self._deduplicate_blocks = deduplicate_blocks
 
     async def search(
         self,
@@ -235,6 +243,19 @@ class SqliteVectorRetriever:
         scored.sort(key=lambda pair: pair[0], reverse=True)
 
         # Small-to-Big: チャンク一致をブロック全文（blocks.content）に展開して返す
+        if self._deduplicate_blocks:
+            results: list[RetrievedBlock] = []
+            seen: set[str] = set()
+            for score, row in scored:
+                if len(results) >= self._top_k:
+                    break
+                block_id = row["block_id"]
+                if block_id in seen:
+                    continue
+                seen.add(block_id)
+                results.append(_row_to_block(row, retrieval_source="vector", score=score))
+            return results
+
         return [
             _row_to_block(row, retrieval_source="vector", score=score)
             for score, row in scored[: self._top_k]

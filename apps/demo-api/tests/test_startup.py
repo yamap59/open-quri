@@ -77,6 +77,10 @@ class TestValidateSettings:
         monkeypatch.delenv("LLM_PROVIDER", raising=False)
         assert AgentSettings(_env_file=None).llm_provider == "openai"
 
+    def test_ベクトル検索の重複除去は既定では無効(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("VECTOR_SEARCH_DEDUPLICATE_BLOCKS", raising=False)
+        assert AgentSettings(_env_file=None).vector_search_deduplicate_blocks is False
+
     def test_GeminiではGEMINI_API_KEYだけあれば例外なし(self) -> None:
         settings = AgentSettings(
             llm_provider="gemini",

@@ -38,6 +38,7 @@ CHAT_DB_PATH=data/chat.sqlite          # 既定値（gitignore 済み・使い�
 MATERIALS_DIR=data/materials           # 既定値（教材ファイルの静的配信元）
 PUBLIC_BASE_URL=http://localhost:8001  # 既定値（教材ファイルの配信 URL に使う）
 CORS_ORIGINS=http://localhost:5173     # 既定値（learning-app の dev サーバ origin。複数はカンマ区切り）
+VECTOR_SEARCH_DEDUPLICATE_BLOCKS=0     # 既定値（1 でベクトル検索のブロック重複を除去）
 QURI_TRACE=1                           # 任意（回答までの流れを書き出す。後述「トレースを読む」）
 QURI_TRACE_FILE=data/traces.jsonl      # 既定値（トレースの書き出し先）
 
@@ -340,9 +341,12 @@ scripts/build_index.py         # 索引ビルド CLI
 scripts/check_settings.py      # pnpm dev の事前チェック（サーバと同じ設定の読み込みで確かめる）
 ```
 
-検索の挙動は matsuolab/quri の検索ツールに合わせています:
+検索の既定の挙動は matsuolab/quri の検索ツールに合わせています:
 
 - keyword: トークン OR マッチ + ヒット数降順（ILIKE 互換の LIKE 検索）
 - vector: コサイン類似度の総当たり、チャンク一致をブロック全文に展開（Small-to-Big）
+- `VECTOR_SEARCH_DEDUPLICATE_BLOCKS=1` では、1 回の vector 検索内で同じブロックが
+  複数ヒットした場合に最高スコアのものを残し、重複除去後に上位 `top_k` 件を返す。
+  異なるツール呼び出し間の重複は除去しない。`0`（既定）で従来の挙動に戻せる
 - visible は検索層でフィルタしない（出典表示の境界はエンジン側）
 - scope ヒット 0 件でも scope なしへのフォールバック検索はしない
