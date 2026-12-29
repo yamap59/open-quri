@@ -20,6 +20,8 @@ class AgentSettings(BaseSettings):
     materials_dir: str = "data/materials"
     public_base_url: str = "http://localhost:8001"
     cors_origins: str = "http://localhost:5173"
+    keyword_search_enabled: bool = True
+    vector_search_enabled: bool = True
     vector_search_deduplicate_blocks: bool = False
     vector_search_limit_chunks_before_deduplication: bool = False
     retrieval_deduplicate_across_calls: bool = False

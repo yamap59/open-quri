@@ -127,6 +127,81 @@ async def _post_chat(
 
 
 class TestGeminiChat:
+    @pytest.mark.parametrize(
+        ("name", "keyword", "vector"),
+        [("keyword_search", "1", "0"), ("vector_search", "0", "1")],
+        ids=["キーワードのみ", "ベクトルのみ"],
+    )
+    async def test_有効な検索ツールだけで検索して回答できる(
+        self,
+        gemini_index_conn: sqlite3.Connection,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        keyword: str,
+        vector: str,
+    ) -> None:
+        monkeypatch.setenv("KEYWORD_SEARCH_ENABLED", keyword)
+        monkeypatch.setenv("VECTOR_SEARCH_ENABLED", vector)
+        api = FakeGeminiApi(
+            [
+                _stream(
+                    _model_turn(
+                        {"functionCall": {"name": name, "args": {"query": "パーセプトロン"}}}
+                    )
+                ),
+                _stream(_model_turn({"text": "回答"})),
+            ]
+        )
+
+        events = await _post_chat(api, gemini_index_conn, tmp_path, "質問")
+
+        assert events[-1] == {"type": "finish", "reason": "stop"}
+        responses = [
+            part["functionResponse"]
+            for content in api.generate_requests[1]["contents"]
+            for part in content["parts"]
+            if "functionResponse" in part
+        ]
+        assert [response["name"] for response in responses] == [name]
+        assert NN_TEXT in json.dumps(responses[0]["response"], ensure_ascii=False)
+        assert bool(api.embed_requests) is (vector == "1")
+
+    @pytest.mark.parametrize(
+        ("keyword", "vector", "expected"),
+        [
+            ("1", "1", {"keyword_search", "vector_search"}),
+            ("1", "0", {"keyword_search"}),
+            ("0", "1", {"vector_search"}),
+            ("0", "0", set()),
+        ],
+        ids=["両方有効", "キーワードのみ", "ベクトルのみ", "両方無効"],
+    )
+    async def test_環境変数で有効な検索ツールだけをモデルに公開する(
+        self,
+        gemini_index_conn: sqlite3.Connection,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        keyword: str,
+        vector: str,
+        expected: set[str],
+    ) -> None:
+        monkeypatch.setenv("KEYWORD_SEARCH_ENABLED", keyword)
+        monkeypatch.setenv("VECTOR_SEARCH_ENABLED", vector)
+        api = FakeGeminiApi([_stream(_model_turn({"text": "回答"}))])
+
+        events = await _post_chat(api, gemini_index_conn, tmp_path, "質問")
+
+        assert events[-1] == {"type": "finish", "reason": "stop"}
+        declarations = [
+            declaration["name"]
+            for tool in api.generate_requests[0]["tools"]
+            for declaration in tool["functionDeclarations"]
+        ]
+        assert set(declarations) == expected | {"record_answer_basis"}
+        if not expected:
+            assert "Course material search is disabled" in json.dumps(api.generate_requests[0])
+
     async def test_上限の適用順を環境変数で切り替えて検索結果をモデルに渡す(
         self, gemini_index_conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

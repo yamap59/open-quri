@@ -38,6 +38,8 @@ CHAT_DB_PATH=data/chat.sqlite          # 既定値（gitignore 済み・使い�
 MATERIALS_DIR=data/materials           # 既定値（教材ファイルの静的配信元）
 PUBLIC_BASE_URL=http://localhost:8001  # 既定値（教材ファイルの配信 URL に使う）
 CORS_ORIGINS=http://localhost:5173     # 既定値（learning-app の dev サーバ origin。複数はカンマ区切り）
+KEYWORD_SEARCH_ENABLED=1              # 既定値（0 でキーワード検索を無効化）
+VECTOR_SEARCH_ENABLED=1               # 既定値（0 でベクトル検索を無効化）
 VECTOR_SEARCH_DEDUPLICATE_BLOCKS=0     # 既定値（1 でベクトル検索のブロック重複を除去）
 VECTOR_SEARCH_LIMIT_CHUNKS_BEFORE_DEDUPLICATION=0  # 既定値（1 で上位チャンクを選んでから重複除去）
 RETRIEVAL_DEDUPLICATE_ACROSS_CALLS=0  # 既定値（1 で回答中の検索呼び出し間の本文重複を省略）
@@ -50,8 +52,9 @@ uv run uvicorn "src.main:create_app" --factory --reload --host 127.0.0.1 --port 
 - `.env.example` を `.env` に写して値を入れると、上の設定をまとめて用意できます
   （`.env.example` では `QURI_TRACE=1` にしてあります）
 - 必須設定や索引が欠けている場合は、設定方法を案内するエラーで起動に失敗します
-- 索引を作った埋め込みモデルが `LLM_PROVIDER` の埋め込みモデルと違う場合も、両方のモデル名を示す
+- ベクトル検索が有効で、索引を作った埋め込みモデルが `LLM_PROVIDER` の埋め込みモデルと違う場合も、両方のモデル名を示す
   エラーで起動に失敗します（[埋め込みモデルの照合](#埋め込みモデルの照合)）
+- 検索ツールを両方無効にすると教材検索は行われず、一般知識による回答になる場合があります。索引は教材一覧などに引き続き必要です
 - 会話履歴は `chat.sqlite` に保存されます。壊れた場合は削除すれば空の状態で再生成されます
 - バージョン分岐導入前など、現行スキーマと互換性のない `chat.sqlite` は自動移行されません。
   エラーの案内に従って旧DBを削除し、demo-apiを再起動して空のDBを再生成してください
@@ -173,7 +176,7 @@ VITE_API_BASE_URL=http://localhost:8001 pnpm dev   # http://localhost:5173
 
 2. `LLM_PROVIDER` と、それに対応する API キー、`ANSWER_AGENT_MODEL_NAME` を設定する
    （[サーバの起動](#サーバの起動)と同じ。API キーはクエリ埋め込みとチャット応答に使われます）。
-   `LLM_PROVIDER` は、**配布された索引を作ったときと同じもの**にしてください。Gemini の埋め込みで
+   ベクトル検索が有効な場合、`LLM_PROVIDER` は、**配布された索引を作ったときと同じもの**にしてください。Gemini の埋め込みで
    作られた索引なら `LLM_PROVIDER=gemini`、OpenAI の埋め込みなら `LLM_PROVIDER=openai`（既定）です。
    違うと起動時にエラーになります（[埋め込みモデルの照合](#埋め込みモデルの照合)）。
 3. [サーバの起動](#サーバの起動)の手順でサーバを起動し、learning-app から接続する。
@@ -247,13 +250,14 @@ LLM_PROVIDER=gemini GEMINI_API_KEY=... uv run python scripts/build_index.py \
 ```
 
 `LLM_PROVIDER` と API キーは、サーバと同じく環境変数か `.env` から読みます。索引には使った埋め込み
-モデルが記録されるので、サーバは**索引を作ったときと同じ `LLM_PROVIDER`** で起動してください。
+モデルが記録されるので、ベクトル検索を使う場合、サーバは**索引を作ったときと同じ `LLM_PROVIDER`** で起動してください。
 
 ### 埋め込みモデルの照合
 
 ベクトル検索は、質問の埋め込みと索引のチャンクの埋め込みを比べます。違うモデルの埋め込み同士は
-比べても意味がないため、サーバは起動時に、索引に記録された埋め込みモデル（名前と次元数）が
-`LLM_PROVIDER` の埋め込みモデルと同じかを確かめます。
+比べても意味がないため、ベクトル検索が有効な場合、サーバは起動時に、索引に記録された
+埋め込みモデル（名前と次元数）が `LLM_PROVIDER` の埋め込みモデルと同じかを確かめます。
+ベクトル検索が無効な場合は、照合も質問の埋め込みも行いません。
 
 | `LLM_PROVIDER` | チャット応答 | 質問と索引の埋め込み |
 |---|---|---|

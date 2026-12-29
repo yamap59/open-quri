@@ -77,6 +77,21 @@ class TestValidateSettings:
         monkeypatch.delenv("LLM_PROVIDER", raising=False)
         assert AgentSettings(_env_file=None).llm_provider == "openai"
 
+    def test_検索ツールは既定では両方有効(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("KEYWORD_SEARCH_ENABLED", raising=False)
+        monkeypatch.delenv("VECTOR_SEARCH_ENABLED", raising=False)
+        settings = AgentSettings(_env_file=None)
+        assert settings.keyword_search_enabled is True
+        assert settings.vector_search_enabled is True
+
+    @pytest.mark.parametrize("name", ["KEYWORD_SEARCH_ENABLED", "VECTOR_SEARCH_ENABLED"])
+    def test_検索ツールの無効な設定値は拒否する(
+        self, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        monkeypatch.setenv(name, "invalid")
+        with pytest.raises(ValidationError, match=name.lower()):
+            AgentSettings(_env_file=None)
+
     def test_ベクトル検索の重複除去は既定では無効(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("VECTOR_SEARCH_DEDUPLICATE_BLOCKS", raising=False)
         assert AgentSettings(_env_file=None).vector_search_deduplicate_blocks is False
@@ -220,6 +235,21 @@ class TestBuildTraceLog:
 
 class TestCreateAppEmbeddingModelCheck:
     """索引と検索の埋め込みモデルの照合（チャットエンジンを組み立てるとき）"""
+
+    async def test_ベクトル検索無効なら埋め込みモデルが違っても起動できる(
+        self, materials_dir: Path, tmp_path: Path, connections: list[sqlite3.Connection]
+    ) -> None:
+        conn = await _connect_index_built_with(OPENAI_EMBEDDING_MODEL, materials_dir, tmp_path)
+        connections.append(conn)
+        settings = AgentSettings(
+            llm_provider="gemini",
+            gemini_api_key="gemini-fake-key",
+            answer_agent_model_name="gemini-3.5-flash-lite",
+            chat_db_path=str(tmp_path / "chat.sqlite"),
+            vector_search_enabled=False,
+        )
+
+        assert create_app(settings, index_conn=conn) is not None
 
     async def test_Geminiの埋め込みで作った索引ならGEMINI_API_KEYだけで起動できる(
         self, materials_dir: Path, tmp_path: Path, connections: list[sqlite3.Connection]

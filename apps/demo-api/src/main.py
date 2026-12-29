@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from quri_chat_core.application.chat_engine import ChatEngine
 from quri_chat_core.infrastructure.agent_factory import DEFAULT_USAGE_LIMITS
+from quri_chat_core.infrastructure.agent_run_state import RetrievalToolFactory
 from quri_chat_core.retriever import build_retrieval_tool_factory
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -115,42 +116,56 @@ def create_app(
         if llm_provider is None:
             llm_provider = create_llm_provider(settings)
         model = llm_provider.create_chat_model(settings.answer_agent_model_name)
-        embedder = llm_provider.create_embedder()
-        # IndexEmbeddingModelMismatchError を伝播（違うモデルの埋め込みでは検索が的外れになる）
-        ensure_index_embedding_model(_index_conn, embedder.model)
+        tool_factories: list[RetrievalToolFactory] = []
         # ツール名・説明は matsuolab/quri の検索ツール（keyword_search_tool / material_search_tool）と同一にする
-        keyword_factory = build_retrieval_tool_factory(
-            SqliteKeywordRetriever(_index_conn),
-            tool_name="keyword_search",
-            deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,
-            description=(
-                "Search course materials by keyword using ILIKE matching.\n\n"
-                "Args:\n"
-                "    query: Space-separated keywords. Wrap multi-word phrases in double quotes "
-                'to keep them together, e.g. `"Fast R-CNN" perceptron "machine learning"`. '
-                "Each token is matched independently with OR logic.\n"
-            ),
-        )
-        vector_factory = build_retrieval_tool_factory(
-            SqliteVectorRetriever(
-                _index_conn,
-                embedder,
-                deduplicate_blocks=settings.vector_search_deduplicate_blocks,
-                limit_chunks_before_deduplication=(
-                    settings.vector_search_limit_chunks_before_deduplication
+        if settings.keyword_search_enabled:
+            tool_factories.append(
+                build_retrieval_tool_factory(
+                    SqliteKeywordRetriever(_index_conn),
+                    tool_name="keyword_search",
+                    deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,
+                    description=(
+                        "Search course materials by keyword using ILIKE matching.\n\n"
+                        "Args:\n"
+                        "    query: Space-separated keywords. Wrap multi-word phrases in double quotes "
+                        'to keep them together, e.g. `"Fast R-CNN" perceptron "machine learning"`. '
+                        "Each token is matched independently with OR logic.\n"
+                    ),
                 ),
-            ),
-            tool_name="vector_search",
-            deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,
-            description=(
-                "Search course materials by semantic similarity.\n\nArgs:\n    query: Search query\n"
-            ),
-        )
+            )
+        if settings.vector_search_enabled:
+            embedder = llm_provider.create_embedder()
+            ensure_index_embedding_model(_index_conn, embedder.model)
+            tool_factories.append(
+                build_retrieval_tool_factory(
+                    SqliteVectorRetriever(
+                        _index_conn,
+                        embedder,
+                        deduplicate_blocks=settings.vector_search_deduplicate_blocks,
+                        limit_chunks_before_deduplication=(
+                            settings.vector_search_limit_chunks_before_deduplication
+                        ),
+                    ),
+                    tool_name="vector_search",
+                    deduplicate_across_calls=settings.retrieval_deduplicate_across_calls,
+                    description=(
+                        "Search course materials by semantic similarity.\n\nArgs:\n"
+                        "    query: Search query\n"
+                    ),
+                ),
+            )
         from quri_chat_core.infrastructure.pydantic_ai_engine import PydanticAIChatEngine
 
         chat_engine = PydanticAIChatEngine(
             model=model,
-            tool_factories=[keyword_factory, vector_factory],
+            tool_factories=tool_factories,
+            extra_instructions=(
+                "Course material search is disabled. Explain that you cannot check course "
+                "materials; do not claim to have searched or grounded the answer in them. "
+                "If answering from general knowledge, state that it is not based on the materials."
+                if not tool_factories
+                else None
+            ),
             usage_limits=DEFAULT_USAGE_LIMITS,
             trace_sink=trace_log.receive if trace_log is not None else None,
         )
