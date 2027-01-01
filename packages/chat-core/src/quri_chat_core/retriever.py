@@ -5,7 +5,7 @@
 `build_retrieval_tool_factory` が Retriever を pydantic-ai のツールファクトリ
 （`RetrievalToolFactory`）に変換する。
 
-ツールがモデルへ返す文字列の形式・空結果/エラー時のメッセージは、
+既定ではツールがモデルへ返す文字列の形式・空結果/エラー時のメッセージは、
 matsuolab/quri の検索ツール（keyword_search / vector_search）と同一に保つ。
 """
 
@@ -64,6 +64,7 @@ def build_retrieval_tool_factory(
     *,
     tool_name: RetrievalToolName,
     description: str,
+    deduplicate_across_calls: bool = False,
 ) -> RetrievalToolFactory:
     """Retriever を pydantic-ai のツールファクトリに変換する
 
@@ -72,6 +73,7 @@ def build_retrieval_tool_factory(
         tool_name: モデルに公開するツール名（UI のツールイベント名にもなる）
         description: モデルに公開するツール説明（docstring 形式。
             `Args:` セクションで query パラメータの説明を書ける）
+        deduplicate_across_calls: 同じ回答中に別の検索で返したブロックの本文を省略する
 
     Returns:
         スコープを受け取り、スコープ固定の検索ツールを返すファクトリ
@@ -88,9 +90,12 @@ def build_retrieval_tool_factory(
                 )
                 if not blocks:
                     return _EMPTY_RESULT_MESSAGE
+                previously_returned = {block.block_id for block in ctx.deps.collected_blocks}
                 refs = ctx.deps.add_returned_blocks(ctx.tool_call_id or "", blocks)
                 return "\n\n".join(
-                    f"[quri:source:{ref}]\n[{b.title}]\n{b.content}"
+                    f"[quri:source:{ref}] Matched again"
+                    if deduplicate_across_calls and b.block_id in previously_returned
+                    else f"[quri:source:{ref}]\n[{b.title}]\n{b.content}"
                     for ref, b in zip(refs, blocks, strict=True)
                 )
             except Exception:

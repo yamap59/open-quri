@@ -12,11 +12,13 @@ from src.infrastructure.index_db import (
     IndexNotFoundError,
     IndexSchemaMismatchError,
     connect_index,
+    create_index_schema,
     ensure_index_embedding_model,
 )
 from src.infrastructure.retrieval.sqlite_retriever import (
     SqliteKeywordRetriever,
     SqliteVectorRetriever,
+    _embedding_to_blob,
 )
 from tests.conftest import FAKE_EMBEDDING_MODEL, NN_TEXT, FakeEmbedder
 
@@ -111,6 +113,106 @@ class TestSqliteKeywordRetriever:
 
 
 class TestSqliteVectorRetriever:
+    async def test_重複除去後に上限まで異なるブロックを返す(self) -> None:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            create_index_schema(conn, embedding_model=FAKE_EMBEDDING_MODEL)
+            conn.execute("INSERT INTO courses (slug, title) VALUES ('course', '講座')")
+            conn.execute(
+                "INSERT INTO lectures (course_slug, slug, title) VALUES ('course', 'lecture', '講義')"
+            )
+            conn.execute(
+                "INSERT INTO materials (id, course_slug, lecture_slug, title, file_name) "
+                "VALUES ('00000000-0000-0000-0000-000000000010', "
+                "'course', 'lecture', '教材', 'file.txt')"
+            )
+            block_ids = (
+                "00000000-0000-0000-0000-000000000001",
+                "00000000-0000-0000-0000-000000000002",
+            )
+            for number, block_id in enumerate(block_ids):
+                conn.execute(
+                    "INSERT INTO blocks (id, material_id, block_number, content) "
+                    "VALUES (?, '00000000-0000-0000-0000-000000000010', ?, ?)",
+                    (block_id, number, f"本文{number}"),
+                )
+            embedder = FakeEmbedder()
+            query_embedding = await embedder.embed("検索語")
+            other_axis = query_embedding.index(0.0)
+            lower_embedding = query_embedding.copy()
+            lower_embedding[other_axis] = 1.0
+            for block_id, idx, embedding in (
+                (block_ids[0], 1, query_embedding),
+                (block_ids[0], 2, lower_embedding),
+                (block_ids[1], 1, [0.0] * len(query_embedding)),
+            ):
+                conn.execute(
+                    "INSERT INTO chunks (block_id, chunk_idx, chunk_text, embedding) "
+                    "VALUES (?, ?, '本文', ?)",
+                    (block_id, idx, _embedding_to_blob(embedding)),
+                )
+            retriever = SqliteVectorRetriever(conn, embedder, top_k=2, deduplicate_blocks=True)
+
+            results = await retriever.search("検索語")
+
+            assert [str(block.block_id) for block in results] == list(block_ids)
+            assert results[0].score == pytest.approx(1.0)
+            assert results[1].score == 0.0
+
+            legacy = await SqliteVectorRetriever(conn, embedder, top_k=2).search("検索語")
+            assert [str(block.block_id) for block in legacy] == [block_ids[0], block_ids[0]]
+            assert legacy[0].score > legacy[1].score > results[1].score
+
+            top_chunks = await SqliteVectorRetriever(
+                conn,
+                embedder,
+                top_k=2,
+                deduplicate_blocks=True,
+                limit_chunks_before_deduplication=True,
+            ).search("検索語")
+            assert [str(block.block_id) for block in top_chunks] == [block_ids[0]]
+            assert top_chunks[0].score == pytest.approx(1.0)
+
+            top_chunks_all = await SqliteVectorRetriever(
+                conn,
+                embedder,
+                top_k=5,
+                deduplicate_blocks=True,
+                limit_chunks_before_deduplication=True,
+            ).search("検索語")
+            assert [str(block.block_id) for block in top_chunks_all] == list(block_ids)
+            assert [block.score for block in top_chunks_all] == pytest.approx([1.0, 0.0])
+
+            no_dedup = await SqliteVectorRetriever(
+                conn, embedder, top_k=2, limit_chunks_before_deduplication=True
+            ).search("検索語")
+            assert no_dedup == legacy
+
+            empty_top_chunks = await SqliteVectorRetriever(
+                conn,
+                embedder,
+                top_k=0,
+                deduplicate_blocks=True,
+                limit_chunks_before_deduplication=True,
+            ).search("検索語")
+            assert empty_top_chunks == []
+
+            limited = await SqliteVectorRetriever(
+                conn, embedder, top_k=5, deduplicate_blocks=True
+            ).search("検索語")
+            assert [str(block.block_id) for block in limited] == list(block_ids)
+
+            empty = await SqliteVectorRetriever(
+                conn, embedder, top_k=0, deduplicate_blocks=True
+            ).search("検索語")
+            assert empty == []
+
+            scoped_out = await retriever.search("検索語", course_slug="別の講座")
+            assert scoped_out == []
+        finally:
+            conn.close()
+
     async def test_類似ブロックがスコア降順で返る(self, index_conn: sqlite3.Connection) -> None:
         retriever = SqliteVectorRetriever(index_conn, FakeEmbedder(), top_k=3)
 

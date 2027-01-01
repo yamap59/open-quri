@@ -61,6 +61,55 @@ def _make_ctx() -> SimpleNamespace:
 
 
 class TestBuildRetrievalToolFactory:
+    async def test_異なる検索呼び出しで既出ブロックは参照番号と一致のみ返す(self) -> None:
+        first = _make_block(content="前半")
+        second = _make_block(block_id=UUID(int=2), content="後半")
+        keyword = build_retrieval_tool_factory(
+            _FakeRetriever([first]),
+            tool_name="keyword_search",
+            description="キーワード検索",
+            deduplicate_across_calls=True,
+        )(None)
+        vector = build_retrieval_tool_factory(
+            _FakeRetriever([second, first]),
+            tool_name="vector_search",
+            description="ベクトル検索",
+            deduplicate_across_calls=True,
+        )(None)
+        ctx = _make_ctx()
+
+        assert await keyword(ctx, "質問") == "[quri:source:S1]\n[第1章]\n前半"
+        ctx.tool_call_id = "call_vector"
+        assert await vector(ctx, "質問") == (
+            "[quri:source:S2]\n[第1章]\n後半\n\n[quri:source:S1] Matched again"
+        )
+        assert ctx.deps.collected_blocks == [first, second, first]
+        assert ctx.deps.returned_blocks["call_vector"] == [second, first]
+        assert ctx.deps.resolve_source_ref("S1") == first.block_id
+
+    async def test_同一検索内の重複は維持し次の検索で既出を知らせる(self) -> None:
+        block = _make_block()
+        tool = build_retrieval_tool_factory(
+            _FakeRetriever([block, block]),
+            tool_name="vector_search",
+            description="ベクトル検索",
+            deduplicate_across_calls=True,
+        )(None)
+        ctx = _make_ctx()
+
+        assert await tool(ctx, "1回目") == (
+            "[quri:source:S1]\n[第1章]\nニューラルネットワークの基礎知識\n\n"
+            "[quri:source:S1]\n[第1章]\nニューラルネットワークの基礎知識"
+        )
+        ctx.tool_call_id = "call_second"
+        assert await tool(ctx, "2回目") == (
+            "[quri:source:S1] Matched again\n\n[quri:source:S1] Matched again"
+        )
+        assert await tool(_make_ctx(), "次の質問") == (
+            "[quri:source:S1]\n[第1章]\nニューラルネットワークの基礎知識\n\n"
+            "[quri:source:S1]\n[第1章]\nニューラルネットワークの基礎知識"
+        )
+
     async def test_検索結果をモデル向け文字列に整形しブロックを蓄積する(self) -> None:
         block = _make_block()
         retriever = _FakeRetriever(blocks=[block])
